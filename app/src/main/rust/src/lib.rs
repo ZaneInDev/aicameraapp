@@ -2,17 +2,31 @@ use image::{ImageBuffer, Rgba};
 use jni::objects::{JByteArray, JClass};
 use jni::sys::{jboolean, jbyteArray, jint};
 use jni::JNIEnv;
-use ndarray::Array4;
+use ort::environment::Environment;
 use ort::session::Session;
 use ort::value::Tensor;
 use std::io::Cursor;
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 
+static ORT_ENV: OnceLock<Result<Environment, String>> = OnceLock::new();
 static MODEL_SESSION: Mutex<Option<Session>> = Mutex::new(None);
 
+fn get_or_init_env() -> Result<&'static Environment, String> {
+    let res = ORT_ENV.get_or_init(|| {
+        ort::init()
+            .with_name("aicam")
+            .build()
+            .map_err(|e| e.to_string())
+    });
+    match res {
+        Ok(env) => Ok(env),
+        Err(msg) => Err(msg.clone()),
+    }
+}
+
 fn build_session_from_bytes(bytes: &[u8]) -> ort::Result<Session> {
-    let env = ort::init().with_name("aicam").commit();
-    let mut builder = Session::builder(&env)?;
+    let env = get_or_init_env().map_err(|msg| ort::Error::new(msg))?;
+    let mut builder = Session::builder(env)?;
     builder = builder.with_intra_threads(4)?;
     builder.commit_from_memory(bytes)
 }
@@ -91,7 +105,7 @@ pub extern "system" fn Java_com_example_aicam_RustCameraBridge_upscaleAndEncodeP
             let tile_w = x1 - x0;
 
             let tile_out = match session_guard.as_mut() {
-                Some(session) => run_onnx_tile(session, &src_rgba, w, x0, y0, tile_w, tile_h, scale),
+                Some(session) => run_onnx_tile(session, &src_rgba, w, h, x0, y0, tile_w, tile_h, scale),
                 None => bilinear_tile(&src_rgba, w, h, x0, y0, tile_w, tile_h, scale),
             };
 
@@ -162,54 +176,63 @@ fn run_onnx_tile(
     session: &mut Session,
     src_rgba: &[u8],
     src_w: usize,
+    src_h: usize,
     x0: usize,
     y0: usize,
     tile_w: usize,
     tile_h: usize,
     scale: usize,
 ) -> Vec<u8> {
-    let mut input = Array4::<f32>::zeros((1, 3, tile_h, tile_w));
+    let plane_len = tile_w * tile_h;
+    let mut nchw = vec![0.0f32; 3 * plane_len];
+
     for ty in 0..tile_h {
         let sy = y0 + ty;
         for tx in 0..tile_w {
             let sx = x0 + tx;
             let idx = (sy * src_w + sx) * 4;
-            input[[0, 0, ty, tx]] = (src_rgba[idx] as f32) / 255.0;
-            input[[0, 1, ty, tx]] = (src_rgba[idx + 1] as f32) / 255.0;
-            input[[0, 2, ty, tx]] = (src_rgba[idx + 2] as f32) / 255.0;
+            let p_idx = ty * tile_w + tx;
+            nchw[p_idx] = (src_rgba[idx] as f32) / 255.0;
+            nchw[plane_len + p_idx] = (src_rgba[idx + 1] as f32) / 255.0;
+            nchw[2 * plane_len + p_idx] = (src_rgba[idx + 2] as f32) / 255.0;
         }
     }
 
-    let tensor = match Tensor::from_array(input) {
+    let tensor = match Tensor::from_array(([1usize, 3, tile_h, tile_w], nchw)) {
         Ok(t) => t,
-        Err(_) => return bilinear_tile(src_rgba, src_w, y0 + tile_h, x0, y0, tile_w, tile_h, scale),
+        Err(_) => return bilinear_tile(src_rgba, src_w, src_h, x0, y0, tile_w, tile_h, scale),
     };
 
     let outputs = match session.run(ort::inputs![tensor]) {
         Ok(out) => out,
-        Err(_) => return bilinear_tile(src_rgba, src_w, y0 + tile_h, x0, y0, tile_w, tile_h, scale),
+        Err(_) => return bilinear_tile(src_rgba, src_w, src_h, x0, y0, tile_w, tile_h, scale),
     };
 
-    let out_view = match outputs[0].try_extract_array::<f32>() {
-        Ok(arr) => arr,
-        Err(_) => return bilinear_tile(src_rgba, src_w, y0 + tile_h, x0, y0, tile_w, tile_h, scale),
+    let (shape, data) = match outputs[0].try_extract_tensor::<f32>() {
+        Ok(pair) => pair,
+        Err(_) => return bilinear_tile(src_rgba, src_w, src_h, x0, y0, tile_w, tile_h, scale),
     };
 
-    let shape = out_view.shape();
-    if shape.len() != 4 {
-        return bilinear_tile(src_rgba, src_w, y0 + tile_h, x0, y0, tile_w, tile_h, scale);
+    let dims: &[i64] = shape.as_ref();
+    if dims.len() != 4 {
+        return bilinear_tile(src_rgba, src_w, src_h, x0, y0, tile_w, tile_h, scale);
     }
 
-    let out_h = shape[2];
-    let out_w = shape[3];
-    let mut out_rgba = vec![255u8; out_w * out_h * 4];
+    let out_h = dims[2] as usize;
+    let out_w = dims[3] as usize;
+    let out_plane = out_w * out_h;
+    if data.len() < 3 * out_plane {
+        return bilinear_tile(src_rgba, src_w, src_h, x0, y0, tile_w, tile_h, scale);
+    }
 
+    let mut out_rgba = vec![255u8; out_w * out_h * 4];
     for oy in 0..out_h {
         for ox in 0..out_w {
-            let r = (out_view[[0, 0, oy, ox]].clamp(0.0, 1.0) * 255.0).round() as u8;
-            let g = (out_view[[0, 1, oy, ox]].clamp(0.0, 1.0) * 255.0).round() as u8;
-            let b = (out_view[[0, 2, oy, ox]].clamp(0.0, 1.0) * 255.0).round() as u8;
-            let idx = (oy * out_w + ox) * 4;
+            let p_idx = oy * out_w + ox;
+            let r = (data[p_idx].clamp(0.0, 1.0) * 255.0).round() as u8;
+            let g = (data[out_plane + p_idx].clamp(0.0, 1.0) * 255.0).round() as u8;
+            let b = (data[2 * out_plane + p_idx].clamp(0.0, 1.0) * 255.0).round() as u8;
+            let idx = p_idx * 4;
             out_rgba[idx] = r;
             out_rgba[idx + 1] = g;
             out_rgba[idx + 2] = b;

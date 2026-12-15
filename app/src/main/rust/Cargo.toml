@@ -10,5 +10,4 @@ crate-type = ["cdylib"]
 [dependencies]
 image = { version = "0.25", default-features = false, features = ["png"] }
 jni = "0.21"
-ort = { version = "2.0.0-rc.9", default-features = false, features = ["ndarray", "std"] }
-ndarray = "0.16"
+ort = { version = "2.0.0-rc.15", default-features = false, features = ["std"] }
