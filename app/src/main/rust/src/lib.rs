@@ -4,11 +4,18 @@ use jni::sys::{jboolean, jbyteArray, jint};
 use jni::JNIEnv;
 use ndarray::Array4;
 use ort::session::Session;
-use ort::value::TensorRef;
+use ort::value::Tensor;
 use std::io::Cursor;
 use std::sync::Mutex;
 
 static MODEL_SESSION: Mutex<Option<Session>> = Mutex::new(None);
+
+fn build_session_from_bytes(bytes: &[u8]) -> ort::Result<Session> {
+    let env = ort::init().with_name("aicam").commit();
+    let mut builder = Session::builder(&env)?;
+    builder = builder.with_intra_threads(4)?;
+    builder.commit_from_memory(bytes)
+}
 
 #[no_mangle]
 pub extern "system" fn Java_com_example_aicam_RustCameraBridge_initModel(
@@ -25,11 +32,7 @@ pub extern "system" fn Java_com_example_aicam_RustCameraBridge_initModel(
         _ => return 0,
     };
 
-    let session_res = Session::builder()
-        .and_then(|builder| builder.with_intra_threads(4))
-        .and_then(|builder| builder.commit_from_memory(&bytes));
-
-    match session_res {
+    match build_session_from_bytes(&bytes) {
         Ok(session) => {
             if let Ok(mut guard) = MODEL_SESSION.lock() {
                 *guard = Some(session);
@@ -43,7 +46,7 @@ pub extern "system" fn Java_com_example_aicam_RustCameraBridge_initModel(
 
 #[no_mangle]
 pub extern "system" fn Java_com_example_aicam_RustCameraBridge_upscaleAndEncodePng(
-    mut env: JNIEnv,
+    env: JNIEnv,
     _class: JClass,
     rgba_bytes: JByteArray,
     width: jint,
@@ -177,12 +180,12 @@ fn run_onnx_tile(
         }
     }
 
-    let tensor_ref = match TensorRef::from_array_view(&input) {
+    let tensor = match Tensor::from_array(input) {
         Ok(t) => t,
         Err(_) => return bilinear_tile(src_rgba, src_w, y0 + tile_h, x0, y0, tile_w, tile_h, scale),
     };
 
-    let outputs = match session.run(ort::inputs![tensor_ref]) {
+    let outputs = match session.run(ort::inputs![tensor]) {
         Ok(out) => out,
         Err(_) => return bilinear_tile(src_rgba, src_w, y0 + tile_h, x0, y0, tile_w, tile_h, scale),
     };
