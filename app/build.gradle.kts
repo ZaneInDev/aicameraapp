@@ -98,6 +98,10 @@ val buildRustLibs by tasks.registering(Exec::class) {
         val outAbiDir = File(rustJniOutDir, "arm64-v8a")
         outAbiDir.mkdirs()
         builtSo.copyTo(File(outAbiDir, "libaicam.so"), overwrite = true)
+        val targetDir = File(rustDir, "target/aarch64-linux-android/$profileDir")
+        targetDir.walkTopDown().filter { it.isFile && it.name.startsWith("libonnxruntime") && it.name.endsWith(".so") }.forEach { soFile ->
+            soFile.copyTo(File(outAbiDir, soFile.name), overwrite = true)
+        }
     }
 }
 
