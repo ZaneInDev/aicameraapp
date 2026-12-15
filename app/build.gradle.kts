@@ -98,6 +98,21 @@ val buildRustLibs by tasks.registering(Exec::class) {
         val outAbiDir = File(rustJniOutDir, "arm64-v8a")
         outAbiDir.mkdirs()
         builtSo.copyTo(File(outAbiDir, "libaicam.so"), overwrite = true)
+        val ndkCandidates = listOfNotNull(
+            System.getenv("ANDROID_NDK_HOME"),
+            System.getenv("ANDROID_NDK_ROOT"),
+            System.getenv("ANDROID_NDK")
+        ).map { File(it) } + (
+            listOfNotNull(System.getenv("ANDROID_SDK_ROOT"), System.getenv("ANDROID_HOME"))
+                .map { File(it, "ndk") }
+                .flatMap { ndkRoot -> ndkRoot.listFiles()?.toList() ?: emptyList() }
+        )
+        val libCpp = ndkCandidates
+            .map { File(it, "toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so") }
+            .firstOrNull { it.exists() }
+        if (libCpp != null) {
+            libCpp.copyTo(File(outAbiDir, "libc++_shared.so"), overwrite = true)
+        }
         val targetDir = File(rustDir, "target/aarch64-linux-android/$profileDir")
         targetDir.walkTopDown().filter { it.isFile && it.name.startsWith("libonnxruntime") && it.name.endsWith(".so") }.forEach { soFile ->
             soFile.copyTo(File(outAbiDir, soFile.name), overwrite = true)
