@@ -22,6 +22,41 @@ jobs:
                 distribution: 'temurin'
                 cache: gradle
 
+            - name: Install C/C++ build dependencies for native Rust crates
+              run: |
+                sudo apt-get update
+                sudo apt-get install -y cmake ninja-build clang llvm pkg-config libclang-dev
+
+            - name: Install Rust toolchains for Android
+              uses: dtolnay/rust-toolchain@stable
+              with:
+                targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+
+            - name: Cache Cargo registry and build artifacts
+              uses: actions/cache@v4
+              with:
+                path: |
+                  ~/.cargo/registry
+                  ~/.cargo/git
+                  ~/.cargo/bin
+                  app/src/main/rust/target
+                key: cargo-android-${{ runner.os }}-${{ hashFiles('app/src/main/rust/Cargo.lock', 'app/src/main/rust/Cargo.toml') }}
+                restore-keys: |
+                  cargo-android-${{ runner.os }}-
+
+            - name: Install cargo-ndk if missing
+              run: |
+                if ! command -v cargo-ndk >/dev/null 2>&1; then
+                  cargo install cargo-ndk
+                fi
+
+            - name: Build Rust JNI libraries
+              working-directory: app/src/main/rust
+              env:
+                  PKG_CONFIG_ALLOW_CROSS: "1"
+                  BINDGEN_EXTRA_CLANG_ARGS: "--target=aarch64-linux-android21 --sysroot=${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/sysroot"
+              run: cargo ndk -t armeabi-v7a -t arm64-v8a -t x86_64 -o "../jniLibs" build --release
+
             - name: Grant execute permission for gradlew
               run: chmod +x gradlew
 
