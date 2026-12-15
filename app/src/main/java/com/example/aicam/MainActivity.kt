@@ -48,6 +48,7 @@ class MainActivity : AppCompatActivity() {
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
+            Log.d(TAG, "STEP 5: before startCamera")
             startCamera()
         } else {
             Toast.makeText(this, "Camera permission is required", Toast.LENGTH_SHORT).show()
@@ -61,10 +62,13 @@ class MainActivity : AppCompatActivity() {
 
         cameraExecutor = Executors.newSingleThreadExecutor()
 
+        Log.d(TAG, "STEP 1: before initModel")
         cameraExecutor.execute {
+            Log.d(TAG, "STEP 2: inside cameraExecutor before tryLoadAssetBytes")
             val onnxBytes = tryLoadAssetBytes(ONNX_ASSET_PATH)
+            Log.d(TAG, "STEP 3: onnxBytes size=${onnxBytes?.size ?: -1}")
             val modelLoaded = RustCameraBridge.initModel(onnxBytes)
-            Log.i(TAG, "Rust ONNX model loaded: $modelLoaded (asset=$ONNX_ASSET_PATH)")
+            Log.i(TAG, "STEP 4: Rust ONNX model loaded: $modelLoaded (asset=$ONNX_ASSET_PATH)")
         }
 
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) ==
