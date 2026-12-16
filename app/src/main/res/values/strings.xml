@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Buong pusong tatanggapin</string>
+    <string name="app_name">Buong pusong</string>
     <string name="capture_png">Capture &amp; Save Lossless PNG</string>
     <string name="status_ready">Ready (ONNX Tiled Upscale + PNG)</string>
     <string name="status_processing">Running ONNX model &amp; encoding PNG...</string>
