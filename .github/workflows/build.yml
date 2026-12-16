@@ -13,20 +13,19 @@ jobs:
         permissions:
             contents: write
         steps:
-            - uses: actions/checkout@v4
+            - uses: actions/checkout@v6
 
-            - name: Set up JDK
-              uses: actions/setup-java@v4
+            - name: Set up JDK 17
+              id: setup_java_primary
+              uses: actions/setup-java@v4.9.1
               with:
                 java-version: '17'
                 distribution: 'temurin'
                 cache: gradle
-
             - name: Install C/C++ build dependencies for native Rust crates
               run: |
                 sudo apt-get update
                 sudo apt-get install -y cmake ninja-build clang llvm pkg-config libclang-dev
-
             - name: Install Rust toolchains for Android
               uses: dtolnay/rust-toolchain@stable
               with:
@@ -43,15 +42,49 @@ jobs:
                 key: cargo-android-${{ runner.os }}-${{ hashFiles('app/src/main/rust/Cargo.lock', 'app/src/main/rust/Cargo.toml') }}
                 restore-keys: |
                   cargo-android-${{ runner.os }}-
+            - name: Build with Gradle (JDK 17, retry on version mismatch)
+              id: build_primary
+              continue-on-error: true
+              run: |
+                chmod +x gradlew
+                ./gradlew assembleDebug 2>&1 | tee build.log
+                exit "${PIPESTATUS[0]}"
+              shell: bash
 
-            - name: Grant execute permission for gradlew
-              run: chmod +x gradlew
+            - name: Check for JDK version-mismatch failure
+              id: check_mismatch
+              if: steps.build_primary.outcome == 'failure'
+              run: |
+                if grep -qE 'Unsupported class file major version|invalid source release|invalid target release|Dependency .* requires at least JVM runtime version|FAILURE: Build failed.*(class file version|bytecode version)' build.log; then
+                  echo "mismatch=true" >> "$GITHUB_OUTPUT"
+                else
+                  echo "mismatch=false" >> "$GITHUB_OUTPUT"
+                fi
 
-            - name: Build with Gradle
-              run: ./gradlew assembleDebug
+            - name: Set up JDK 21 (retry)
+              id: setup_java_retry
+              if: steps.build_primary.outcome == 'failure' && steps.check_mismatch.outputs.mismatch == 'true'
+              uses: actions/setup-java@v4.9.1
+              with:
+                java-version: '21'
+                distribution: 'temurin'
+                cache: gradle
+
+            - name: Build with Gradle (retry on JDK 21)
+              id: build_retry
+              if: steps.build_primary.outcome == 'failure' && steps.check_mismatch.outputs.mismatch == 'true'
+              run: |
+                ./gradlew assembleDebug
+              shell: bash
+
+            - name: Fail if build did not succeed
+              if: steps.build_primary.outcome == 'failure' && steps.check_mismatch.outputs.mismatch != 'true'
+              run: |
+                echo "Build failed and the failure does not look like a JDK version mismatch; see the 'Build with Gradle' step log above."
+                exit 1
 
             - name: Upload build output
-              uses: actions/upload-artifact@v4
+              uses: actions/upload-artifact@v6
               with:
                 name: build-output
                 path: |
