@@ -185,27 +185,34 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun imageProxyToRgba(image: ImageProxy): ByteArray {
-        val yBuffer: ByteBuffer = image.planes[0].buffer
-        val uBuffer: ByteBuffer = image.planes[1].buffer
-        val vBuffer: ByteBuffer = image.planes[2].buffer
+        val bmp: Bitmap = if (image.format == ImageFormat.JPEG || image.planes.size == 1) {
+            val jpegBuffer: ByteBuffer = image.planes[0].buffer
+            val jpegBytes = ByteArray(jpegBuffer.remaining())
+            jpegBuffer.get(jpegBytes)
+            BitmapFactory.decodeByteArray(jpegBytes, 0, jpegBytes.size)
+                ?: throw IllegalStateException("Failed to decode JPEG ImageProxy")
+        } else {
+            require(image.planes.size >= 3) { "Expected 3 planes for YUV image, got ${image.planes.size}" }
+            val yBuffer: ByteBuffer = image.planes[0].buffer
+            val uBuffer: ByteBuffer = image.planes[1].buffer
+            val vBuffer: ByteBuffer = image.planes[2].buffer
 
-        val ySize = yBuffer.remaining()
-        val uSize = uBuffer.remaining()
-        val vSize = vBuffer.remaining()
+            val ySize = yBuffer.remaining()
+            val uSize = uBuffer.remaining()
+            val vSize = vBuffer.remaining()
 
-        val nv21 = ByteArray(ySize + uSize + vSize)
-        yBuffer.get(nv21, 0, ySize)
-        vBuffer.get(nv21, ySize, vSize)
-        uBuffer.get(nv21, ySize + vSize, uSize)
+            val nv21 = ByteArray(ySize + uSize + vSize)
+            yBuffer.get(nv21, 0, ySize)
+            vBuffer.get(nv21, ySize, vSize)
+            uBuffer.get(nv21, ySize + vSize, uSize)
 
-        val yuvImage = YuvImage(nv21, ImageFormat.NV21, image.width, image.height, null)
-        val jpegStream = ByteArrayOutputStream()
-        yuvImage.compressToJpeg(Rect(0, 0, image.width, image.height), 100, jpegStream)
-        val bmp: Bitmap = BitmapFactory.decodeByteArray(
-            jpegStream.toByteArray(),
-            0,
-            jpegStream.size()
-        )
+            val yuvImage = YuvImage(nv21, ImageFormat.NV21, image.width, image.height, null)
+            val jpegStream = ByteArrayOutputStream()
+            yuvImage.compressToJpeg(Rect(0, 0, image.width, image.height), 100, jpegStream)
+            BitmapFactory.decodeByteArray(jpegStream.toByteArray(), 0, jpegStream.size())
+                ?: throw IllegalStateException("Failed to decode compressed YUV JPEG")
+        }
+
         val argb = IntArray(bmp.width * bmp.height)
         bmp.getPixels(argb, 0, bmp.width, 0, 0, bmp.width, bmp.height)
         bmp.recycle()
