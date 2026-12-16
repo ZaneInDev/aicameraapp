@@ -42,7 +42,7 @@ jobs:
                 key: cargo-android-${{ runner.os }}-${{ hashFiles('app/src/main/rust/Cargo.lock', 'app/src/main/rust/Cargo.toml') }}
                 restore-keys: |
                   cargo-android-${{ runner.os }}-
-            - name: Build with Gradle (JDK 17, retry on version mismatch)
+            - name: Build with Gradle (JDK 17)
               id: build_primary
               continue-on-error: true
               run: |
